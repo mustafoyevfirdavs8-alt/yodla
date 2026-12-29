@@ -14,7 +14,7 @@ const nz = s => String(s).trim().toLowerCase().replace(/[’‘`]/g, "'").replac
 const rid = () => [...crypto.getRandomValues(new Uint8Array(10))].map(x => "abcdefghijkmnpqrstuvwxyz23456789"[x % 32]).join("");
 const int = (v, lo, hi, d = lo) => { v = Math.round(Number(v)); return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d; };
 const cut = (v, n) => (typeof v == "string" ? v : "").trim().slice(0, n);
-class Err extends Error { constructor(code, m) { super(m || String(code)); this.code = code; } }
+class Err extends Error { constructor(code, m) { super(m || String(code)); this.code = code; this.why = m; } }
 
 /* ---------------- baza ---------------- */
 let ready = false;
@@ -85,12 +85,12 @@ async function hmac(key, msg) {
 const hex = b => [...b].map(x => x.toString(16).padStart(2, "0")).join("");
 const eq = (a, b) => { if (a.length != b.length) return false; let d = 0; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i); return d == 0; };
 async function auth(req, env) {
-  const h = req.headers.get("Authorization") || ""; if (!h.startsWith("tma ")) throw new Err(401);
+  const h = req.headers.get("Authorization") || ""; if (!h.startsWith("tma ")) throw new Err(401, "header");
   const q = new URLSearchParams(h.slice(4)), hash = q.get("hash") || ""; q.delete("hash");
   const str = [...q].map(([k, v]) => `${k}=${v}`).sort().join("\n");
-  if (!eq(hex(await hmac(await hmac("WebAppData", env.BOT_TOKEN), str)), hash)) throw new Err(401);
-  if (Date.now() / 1000 - Number(q.get("auth_date")) > 2 * 86400) throw new Err(401);
-  const u = JSON.parse(q.get("user") || "null"); if (!u?.id || u.is_bot) throw new Err(401);
+  if (!eq(hex(await hmac(await hmac("WebAppData", env.BOT_TOKEN), str)), hash)) throw new Err(401, "sign");
+  if (Date.now() / 1000 - Number(q.get("auth_date")) > 2 * 86400) throw new Err(401, "date");
+  const u = JSON.parse(q.get("user") || "null"); if (!u?.id || u.is_bot) throw new Err(401, "user");
   return u;
 }
 async function tg(env, method, data) {
@@ -236,8 +236,10 @@ async function setup(env, url) {
   return page(r.every(x => x.ok) ? `<b>@${esc(bot)} ulandi.</b><br>Endi Telegram’da /start bosib ko‘ring.` : `<b>To‘liq ulanmadi:</b> ${esc(r.find(x => !x.ok).description)}`);
 }
 
+const clean = env => ({ DB: env.DB, ADMIN_ID: env.ADMIN_ID, BOT_TOKEN: String(env.BOT_TOKEN || "").replace(/[^\w:-]/g, "") });
 export default {
-  async fetch(req, env) {
+  async fetch(req, env0) {
+    const env = clean(env0);
     const url = new URL(req.url), isApi = url.pathname.startsWith("/api/");
     if (isApi && req.method == "OPTIONS") return new Response(null, { status: 204, headers: CORS });
     try {
@@ -252,8 +254,8 @@ export default {
       return page("Yodla serveri ishlayapti.");
     } catch (e) {
       if (!e.code) console.error(url.pathname, e.stack || e);
-      const r = json({ error: 1 }, typeof e.code == "number" ? e.code : 500); return isApi ? cors(r) : r;
+      const r = json({ error: 1, why: e.why }, typeof e.code == "number" ? e.code : 500); return isApi ? cors(r) : r;
     }
   },
-  async scheduled(ev, env, ctx) { if (env.BOT_TOKEN && env.DB) { await ensure(env.DB); await remind(env); } },
+  async scheduled(ev, env0) { const env = clean(env0); if (env.BOT_TOKEN && env.DB) { await ensure(env.DB); await remind(env); } },
 };
